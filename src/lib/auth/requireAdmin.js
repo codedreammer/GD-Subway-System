@@ -1,63 +1,75 @@
+
     import { NextResponse } from "next/server";
     import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
     export async function requireAdmin(req) {
-    const authHeader = req.headers.get("authorization");
+    try {
+        const authHeader = req.headers.get("authorization");
 
-    // No Bearer token
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+        const match = authHeader?.match(/^Bearer\s+(\S+)$/i);
+
+        if (!match) {
         return {
-        error: NextResponse.json(
+            error: NextResponse.json(
             { error: "Unauthorized" },
             { status: 401 }
-        ),
+            ),
         };
-    }
+        }
 
-    const token = authHeader.split(" ")[1];
+        const token = match[1];
 
-    // Validate Supabase JWT
-    const {
+        const {
         data: { user },
         error: authError,
-    } = await supabaseAdmin.auth.getUser(token);
+        } = await supabaseAdmin.auth.getUser(token);
 
-    if (authError || !user) {
+        if (authError || !user) {
         return {
-        error: NextResponse.json(
-            { error: "Invalid token" },
+            error: NextResponse.json(
+            { error: "Invalid or expired token" },
             { status: 401 }
-        ),
+            ),
         };
-    }
+        }
 
-    // Get application role from users table
-    const { data: dbUser, error: dbUserError } = await supabaseAdmin
-        .from("users")
-        .select("role")
-        .eq("id", user.id)
-        .single();
+        const { data: dbUser, error: dbError } =
+        await supabaseAdmin
+            .from("users")
+            .select("role")
+            .eq("id", user.id)
+            .maybeSingle();
 
-    if (dbUserError) {
+        if (dbError) {
+        console.error("Admin role verification failed:", dbError);
+
+        return {
+            error: NextResponse.json(
+            { error: "Unable to verify permissions" },
+            { status: 500 }
+            ),
+        };
+        }
+
+        if (!dbUser || dbUser.role !== "admin") {
+        return {
+            error: NextResponse.json(
+            { error: "Forbidden: Admin access required" },
+            { status: 403 }
+            ),
+        };
+        }
+
+        return { user };
+
+    } catch (err) {
+        console.error("Admin authentication error:", err);
+
         return {
         error: NextResponse.json(
-            { error: "Unable to verify user role" },
+            { error: "Internal Server Error" },
             { status: 500 }
         ),
         };
     }
-
-    // User is authenticated but not an Admin
-    if (dbUser?.role !== "admin") {
-        return {
-        error: NextResponse.json(
-            { error: "Forbidden" },
-            { status: 403 }
-        ),
-        };
-    }
-
-    return {
-        user,
-    };
     }

@@ -1,69 +1,77 @@
+
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
 
+const isUUID = (value) =>
+  typeof value === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
 export async function POST(req) {
+  const { error } = await requireAdmin(req);
+
+  if (error) return error;
+
   try {
-    const { error } = await requireAdmin(req);
+    const body = await req.json();
 
-    if (error) {
-      return error;
-    }
-
-    const {
-      vendor_id,
-      name,
-      price,
-      category_id,
-    } = await req.json();
+    const { vendor_id, name, price, category_id } = body;
 
     const trimmedName =
       typeof name === "string" ? name.trim() : "";
 
-    const missingPrice =
-      price === undefined ||
-      price === null ||
-      price === "";
-
-    const missingCategory =
-      category_id === undefined ||
-      category_id === null ||
-      category_id === "";
-
     if (
-      !vendor_id ||
+      !isUUID(vendor_id) ||
+      !isUUID(category_id) ||
       !trimmedName ||
-      missingPrice ||
-      missingCategory
+      trimmedName.length > 120 ||
+      typeof price !== "number" ||
+      !Number.isFinite(price) ||
+      price <= 0
     ) {
       return NextResponse.json(
-        { error: "Missing required fields" },
+        { error: "Invalid item details" },
         { status: 400 }
       );
     }
 
-    const { error: insertError } = await supabaseAdmin
+    const { data, error: insertError } = await supabaseAdmin
       .from("items")
-      .insert([
-        {
-          vendor_id,
-          name: trimmedName,
-          price,
-          category_id,
-        },
-      ]);
+      .insert({
+        vendor_id,
+        name: trimmedName,
+        price,
+        category_id,
+      })
+      .select("id, vendor_id, name, price, category_id")
+      .single();
 
     if (insertError) {
+      console.error("Add item failed:", insertError);
+
       return NextResponse.json(
-        { error: insertError.message },
+        { error: "Unable to create item" },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json(
+      { success: true, item: data },
+      { status: 201 }
+    );
+
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "Invalid JSON body" },
         { status: 400 }
       );
     }
 
-    return NextResponse.json({ success: true });
-  } catch (err) {
+    console.error("Add item error:", err);
+
     return NextResponse.json(
-      { error: err.message },
+      { error: "Internal Server Error" },
       { status: 500 }
     );
   }
